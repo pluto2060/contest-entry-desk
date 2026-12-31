@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contest Entry Desk</title>
+<link rel="agent-manifest" href="./agent-manifest.json">
+<style>
+body{font-family:system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;line-height:1.5}
+input,textarea{width:100%;box-sizing:border-box;font:inherit;padding:.4rem}
+button{font:inherit;padding:.4rem 1rem}
+#log div{white-space:pre-wrap;border-top:1px solid #ccc;padding:.6rem 0}
+</style>
+</head>
+<body>
+<h1>Contest Entry Desk</h1>
+<p>Paste a contest's rules and your country. Two agents check eligibility, quote the clause they rely on and count the days left. Treat the verdict as a helper for your own check, not as a decision.</p>
+<p><label>Otari API key (kept in this page's memory only)<input id="key" type="password" autocomplete="off"></label></p>
+<p><label>Model<input id="model" value="alibaba/qwen3.8-flash"></label></p>
+<div id="log" aria-live="polite"></div>
+<form id="form">
+<p><label>Rules and your country<textarea id="msg" rows="6" data-agent-check="input"></textarea></label></p>
+<button id="send" type="submit" data-agent-check="send">Send</button>
+</form>
+<script type="module">
+import { registerActions } from "./actions.js";
+
+const $ = (id) => document.getElementById(id);
+const load = async (path) => (await fetch(path)).json();
+const manifest = await load("./agent-manifest.json");
+const entry = manifest.networks[0];
+const network = await load("." + entry.hocon);
+const agents = new Map(network.tools.map((t) => [t.name, t]));
+
+const actions = new Map();
+registerActions({ register: (a) => actions.set(a.name, a) });
+
+const daysLeft = {
+  name: "days_left",
+  description: "Days remaining until a contest deadline.",
+  parameters: { type: "object", properties: { deadline_iso: { type: "string", description: "YYYY-MM-DD" } }, required: ["deadline_iso"] },
+};
+
+function toolsFor(agent) {
+  const list = (agent.tools || []).filter((n) => agents.has(n)).map((n) => agents.get(n).function && { name: n, ...agents.get(n).function });
+  if (agent.name === entry.front_man) {
+    list.push(daysLeft);
+    for (const a of actions.values()) list.push({ name: a.name, description: a.description, parameters: a.inputSchema });
+  }
+  return list.map((f) => ({ type: "function", function: f }));
+}
+
+async function complete(messages, tools) {
+  const headers = { "Content-Type": "application/json" };
+  if ($("key").value) headers.Authorization = "Bearer " + $("key").value;
+  const body = { model: $("model").value, messages };
+  if (tools.length) body.tools = tools;
+  const res = await fetch(manifest.llm_router.base_url + "/chat/completions", { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error("The model request failed (HTTP " + res.status + "). Check the key and the model name.");
+  return (await res.json()).choices[0].message;
+}
+
+let calls = 0;
+async function callTool(name, args, depth) {
+  if (name === "days_left") {
+    const days = Math.ceil((Date.parse(args.deadline_iso) - Date.parse(new Date().toISOString().slice(0, 10))) / 86400000);
+    return Number.isNaN(days) ? "invalid date" : days >= 0 ? days + " days left" : "deadline passed " + -days + " days ago";
+  }
+  if (actions.has(name)) {
+    if (!window.confirm("Save this checklist in your browser?\n\n" + args.contest + "\n" + args.items)) return "The user declined. Nothing was saved.";
+    return JSON.stringify(await actions.get(name).execute(args));
+  }
+  if (agents.has(name) && depth < 3) return run(agents.get(name), [{ role: "user", content: JSON.stringify(args) }], depth + 1);
+  return "unknown tool";
+}
+
+async function run(agent, history, depth) {
+  const messages = [{ role: "system", content: agent.instructions }, ...history];
+  const tools = toolsFor(agent);
+  while (calls < 12) {
+    calls += 1;
+    const reply = await complete(messages, tools);
+    messages.push(reply);
+    if (!reply.tool_calls?.length) return reply.content || "";
+    for (const c of reply.tool_calls) {
+      let result;
+      try { result = await callTool(c.function.name, JSON.parse(c.function.arguments || "{}"), depth); }
+      catch (e) { result = "tool error: " + e.message; }
+      messages.push({ role: "tool", tool_call_id: c.id, content: String(result) });
+    }
+  }
+  return "Stopped: too many model calls for one message.";
+}
+
+function show(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  $("log").append(div);
+}
+
+const history = [];
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("msg").value.trim();
+  if (!text || $("send").disabled) return;
+  $("send").disabled = true;
+  $("msg").value = "";
+  show("You: " + text);
+  history.push({ role: "user", content: text });
+  calls = 0;
+  try {
+    const answer = await run(agents.get(entry.front_man), history, 0);
+    history.push({ role: "assistant", content: answer });
+    show("Desk: " + answer.replace(/```cruse-ui[\s\S]*?```/g, "").trim());
+  } catch (e) {
+    show(e.message);
+  }
+  $("send").disabled = false;
+});
+</script>
+</body>
+</html>
