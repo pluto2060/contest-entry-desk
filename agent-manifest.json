@@ -1,0 +1,76 @@
+{
+  "brand": "Contest Entry Desk",
+  "networks": [
+    {
+      "name": "contest_entry_desk",
+      "front_man": "intake_agent",
+      "hocon": "/contest_entry_desk.network.json",
+      "description": "Takes pasted contest rules text and the user's country, and returns a go/no-go with a short submission checklist.",
+      "tags": [
+        "deployed",
+        "nsdeploy"
+      ],
+      "sample_queries": [
+        "Rules: 'The Hackathon is not open to residents of North Korea.' I live in Korea (Republic of). Can I enter?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": true,
+    "byok_router": "http://127.0.0.1:8830/byok/v1",
+    "mock_router": "http://127.0.0.1:8830/v1"
+  },
+  "allowed_peers": [
+    "http://127.0.0.1:8830"
+  ],
+  "peer_policy": {
+    "mode": "open",
+    "deny_origins": [],
+    "note": "Public agent sites are reachable like web pages; credentials and capabilities do not transfer."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "contest_entry_desk",
+    "front_man": "intake_agent",
+    "transport": "streamable-http",
+    "endpoint": "http://127.0.0.1:8830/mcp",
+    "tool": "invoke_network",
+    "reachability": "open-web",
+    "trust": "caller-controlled",
+    "llm_credentials": {
+      "mode": "caller-byok",
+      "required": true,
+      "transport": "http-headers",
+      "authorization_header": "X-Nsdeploy-BYOK-Authorization",
+      "model_header": "X-Nsdeploy-BYOK-Model",
+      "propagation": "public-mcp-hops"
+    },
+    "deny_list": []
+  },
+  "theme": {
+    "primary": "#0ea5e9"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "contest_entry_desk",
+        "front_man": "intake_agent",
+        "aliases": [
+          "contest_entry_desk",
+          "intake_agent"
+        ],
+        "url": "http://127.0.0.1:8830/contest_entry_desk"
+      }
+    ],
+    "imports": [],
+    "site": "http://127.0.0.1:8830",
+    "links_endpoint": "/_nsdeploy/links"
+  },
+  "actions": {
+    "version": 1,
+    "bridge": "./action-bridge.html",
+    "module": "./actions.js"
+  }
+}
